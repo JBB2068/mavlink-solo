@@ -5,8 +5,13 @@ parse a MAVLink protocol XML file and generate a C implementation
 Copyright Andrew Tridgell 2011
 Released under GNU GPL version 3 or later
 '''
+from __future__ import print_function
+from future.utils import iteritems
 
-import sys, textwrap, os, time
+from builtins import range
+from builtins import object
+
+import os
 from . import mavparse, mavtemplate
 
 t = mavtemplate.MAVTemplate()
@@ -16,9 +21,11 @@ def generate_version_h(directory, xml):
     f = open(os.path.join(directory, "version.h"), mode='w')
     t.write(f,'''
 /** @file
- *	@brief MAVLink comm protocol built from ${basename}.xml
- *	@see http://mavlink.org
+ *  @brief MAVLink comm protocol built from ${basename}.xml
+ *  @see http://mavlink.org
  */
+#pragma once
+ 
 #ifndef MAVLINK_VERSION_H
 #define MAVLINK_VERSION_H
 
@@ -35,11 +42,14 @@ def generate_mavlink_h(directory, xml):
     f = open(os.path.join(directory, "mavlink.h"), mode='w')
     t.write(f,'''
 /** @file
- *	@brief MAVLink comm protocol built from ${basename}.xml
- *	@see http://mavlink.org
+ *  @brief MAVLink comm protocol built from ${basename}.xml
+ *  @see http://mavlink.org
  */
+#pragma once
 #ifndef MAVLINK_H
 #define MAVLINK_H
+
+#define MAVLINK_PRIMARY_XML_HASH ${xml_hash}
 
 #ifndef MAVLINK_STX
 #define MAVLINK_STX ${protocol_marker}
@@ -57,6 +67,10 @@ def generate_mavlink_h(directory, xml):
 #define MAVLINK_CRC_EXTRA ${crc_extra_define}
 #endif
 
+#ifndef MAVLINK_COMMAND_24BIT
+#define MAVLINK_COMMAND_24BIT ${command_24bit_define}
+#endif
+
 #include "version.h"
 #include "${basename}.h"
 
@@ -69,15 +83,18 @@ def generate_main_h(directory, xml):
     f = open(os.path.join(directory, xml.basename + ".h"), mode='w')
     t.write(f, '''
 /** @file
- *	@brief MAVLink comm protocol generated from ${basename}.xml
- *	@see http://mavlink.org
+ *  @brief MAVLink comm protocol generated from ${basename}.xml
+ *  @see http://mavlink.org
  */
+#pragma once
 #ifndef MAVLINK_${basename_upper}_H
 #define MAVLINK_${basename_upper}_H
 
 #ifndef MAVLINK_H
     #error Wrong include order: MAVLINK_${basename_upper}.H MUST NOT BE DIRECTLY USED. Include mavlink.h from the same directory instead or set ALL AND EVERY defines from MAVLINK.H manually accordingly, including the #define MAVLINK_H call.
 #endif
+
+#define MAVLINK_${basename_upper}_XML_HASH ${xml_hash}
 
 #ifdef __cplusplus
 extern "C" {
@@ -93,10 +110,6 @@ extern "C" {
 #define MAVLINK_MESSAGE_CRCS {${message_crcs_array}}
 #endif
 
-#ifndef MAVLINK_MESSAGE_INFO
-#define MAVLINK_MESSAGE_INFO {${message_info_array}}
-#endif
-
 #include "../protocol.h"
 
 #define MAVLINK_ENABLED_${basename_upper}
@@ -109,13 +122,10 @@ ${{enum:
 #define HAVE_ENUM_${name}
 typedef enum ${name}
 {
-${{entry:	${name}=${value}, /* ${description} |${{param:${description}| }} */
+${{entry:   ${name}=${value}, /* ${description} |${{param:${description}| }} */
 }}
 } ${name};
 #endif
-}}
-
-${{include_list:#include "../${base}/${base}.h"
 }}
 
 // MAVLINK VERSION
@@ -133,6 +143,19 @@ ${{include_list:#include "../${base}/${base}.h"
 ${{message:#include "./mavlink_msg_${name_lower}.h"
 }}
 
+// base include
+${{include_list:#include "../${base}/${base}.h"
+}}
+
+
+#if MAVLINK_${basename_upper}_XML_HASH == MAVLINK_PRIMARY_XML_HASH
+# define MAVLINK_MESSAGE_INFO {${message_info_array}}
+# define MAVLINK_MESSAGE_NAMES {${message_name_array}}
+# if MAVLINK_COMMAND_24BIT
+#  include "../mavlink_get_info.h"
+# endif
+#endif
+
 #ifdef __cplusplus
 }
 #endif // __cplusplus
@@ -146,18 +169,21 @@ def generate_message_h(directory, m):
     '''generate per-message header for a XML file'''
     f = open(os.path.join(directory, 'mavlink_msg_%s.h' % m.name_lower), mode='w')
     t.write(f, '''
+#pragma once
 // MESSAGE ${name} PACKING
 
 #define MAVLINK_MSG_ID_${name} ${id}
 
-typedef struct __mavlink_${name_lower}_t
-{
-${{ordered_fields: ${type} ${name}${array_suffix}; ///< ${description}
+${MAVPACKED_START}
+typedef struct __mavlink_${name_lower}_t {
+${{ordered_fields: ${type} ${name}${array_suffix}; /*< ${units} ${description}*/
 }}
-} mavlink_${name_lower}_t;
+}${MAVPACKED_END} mavlink_${name_lower}_t;
 
 #define MAVLINK_MSG_ID_${name}_LEN ${wire_length}
+#define MAVLINK_MSG_ID_${name}_MIN_LEN ${wire_min_length}
 #define MAVLINK_MSG_ID_${id}_LEN ${wire_length}
+#define MAVLINK_MSG_ID_${id}_MIN_LEN ${wire_min_length}
 
 #define MAVLINK_MSG_ID_${name}_CRC ${crc_extra}
 #define MAVLINK_MSG_ID_${id}_CRC ${crc_extra}
@@ -165,13 +191,22 @@ ${{ordered_fields: ${type} ${name}${array_suffix}; ///< ${description}
 ${{array_fields:#define MAVLINK_MSG_${msg_name}_FIELD_${name_upper}_LEN ${array_length}
 }}
 
+#if MAVLINK_COMMAND_24BIT
 #define MAVLINK_MESSAGE_INFO_${name} { \\
-	"${name}", \\
-	${num_fields}, \\
-	{ ${{ordered_fields: { "${name}", ${c_print_format}, MAVLINK_TYPE_${type_upper}, ${array_length}, ${wire_offset}, offsetof(mavlink_${name_lower}_t, ${name}) }, \\
+    ${id}, \\
+    "${name}", \\
+    ${num_fields}, \\
+    { ${{fields: { "${name}", ${c_print_format}, MAVLINK_TYPE_${type_upper}, ${array_length}, ${wire_offset}, offsetof(mavlink_${name_lower}_t, ${name}) }, \\
         }} } \\
 }
-
+#else
+#define MAVLINK_MESSAGE_INFO_${name} { \\
+    "${name}", \\
+    ${num_fields}, \\
+    { ${{fields: { "${name}", ${c_print_format}, MAVLINK_TYPE_${type_upper}, ${array_length}, ${wire_offset}, offsetof(mavlink_${name_lower}_t, ${name}) }, \\
+        }} } \\
+}
+#endif
 
 /**
  * @brief Pack a ${name_lower} message
@@ -179,35 +214,31 @@ ${{array_fields:#define MAVLINK_MSG_${msg_name}_FIELD_${name_upper}_LEN ${array_
  * @param component_id ID of this component (e.g. 200 for IMU)
  * @param msg The MAVLink message to compress the data into
  *
-${{arg_fields: * @param ${name} ${description}
+${{arg_fields: * @param ${name} ${units} ${description}
 }}
  * @return length of the message in bytes (excluding serial stream start sign)
  */
 static inline uint16_t mavlink_msg_${name_lower}_pack(uint8_t system_id, uint8_t component_id, mavlink_message_t* msg,
-						      ${{arg_fields: ${array_const}${type} ${array_prefix}${name},}})
+                              ${{arg_fields: ${array_const}${type} ${array_prefix}${name},}})
 {
 #if MAVLINK_NEED_BYTE_SWAP || !MAVLINK_ALIGNED_FIELDS
-	char buf[MAVLINK_MSG_ID_${name}_LEN];
-${{scalar_fields:	_mav_put_${type}(buf, ${wire_offset}, ${putname});
+    char buf[MAVLINK_MSG_ID_${name}_LEN];
+${{scalar_fields:    _mav_put_${type}(buf, ${wire_offset}, ${putname});
 }}
-${{array_fields:	_mav_put_${type}_array(buf, ${wire_offset}, ${name}, ${array_length});
+${{array_fields:    _mav_put_${type}_array(buf, ${wire_offset}, ${name}, ${array_length});
 }}
         memcpy(_MAV_PAYLOAD_NON_CONST(msg), buf, MAVLINK_MSG_ID_${name}_LEN);
 #else
-	mavlink_${name_lower}_t packet;
-${{scalar_fields:	packet.${name} = ${putname};
+    mavlink_${name_lower}_t packet;
+${{scalar_fields:    packet.${name} = ${putname};
 }}
-${{array_fields:	mav_array_memcpy(packet.${name}, ${name}, sizeof(${type})*${array_length});
+${{array_fields:    mav_array_memcpy(packet.${name}, ${name}, sizeof(${type})*${array_length});
 }}
         memcpy(_MAV_PAYLOAD_NON_CONST(msg), &packet, MAVLINK_MSG_ID_${name}_LEN);
 #endif
 
-	msg->msgid = MAVLINK_MSG_ID_${name};
-#if MAVLINK_CRC_EXTRA
-    return mavlink_finalize_message(msg, system_id, component_id, MAVLINK_MSG_ID_${name}_LEN, MAVLINK_MSG_ID_${name}_CRC);
-#else
-    return mavlink_finalize_message(msg, system_id, component_id, MAVLINK_MSG_ID_${name}_LEN);
-#endif
+    msg->msgid = MAVLINK_MSG_ID_${name};
+    return mavlink_finalize_message(msg, system_id, component_id, MAVLINK_MSG_ID_${name}_MIN_LEN, MAVLINK_MSG_ID_${name}_LEN, MAVLINK_MSG_ID_${name}_CRC);
 }
 
 /**
@@ -216,36 +247,32 @@ ${{array_fields:	mav_array_memcpy(packet.${name}, ${name}, sizeof(${type})*${arr
  * @param component_id ID of this component (e.g. 200 for IMU)
  * @param chan The MAVLink channel this message will be sent over
  * @param msg The MAVLink message to compress the data into
-${{arg_fields: * @param ${name} ${description}
+${{arg_fields: * @param ${name} ${units} ${description}
 }}
  * @return length of the message in bytes (excluding serial stream start sign)
  */
 static inline uint16_t mavlink_msg_${name_lower}_pack_chan(uint8_t system_id, uint8_t component_id, uint8_t chan,
-							   mavlink_message_t* msg,
-						           ${{arg_fields:${array_const}${type} ${array_prefix}${name},}})
+                               mavlink_message_t* msg,
+                                   ${{arg_fields:${array_const}${type} ${array_prefix}${name},}})
 {
 #if MAVLINK_NEED_BYTE_SWAP || !MAVLINK_ALIGNED_FIELDS
-	char buf[MAVLINK_MSG_ID_${name}_LEN];
-${{scalar_fields:	_mav_put_${type}(buf, ${wire_offset}, ${putname});
+    char buf[MAVLINK_MSG_ID_${name}_LEN];
+${{scalar_fields:    _mav_put_${type}(buf, ${wire_offset}, ${putname});
 }}
-${{array_fields:	_mav_put_${type}_array(buf, ${wire_offset}, ${name}, ${array_length});
+${{array_fields:    _mav_put_${type}_array(buf, ${wire_offset}, ${name}, ${array_length});
 }}
         memcpy(_MAV_PAYLOAD_NON_CONST(msg), buf, MAVLINK_MSG_ID_${name}_LEN);
 #else
-	mavlink_${name_lower}_t packet;
-${{scalar_fields:	packet.${name} = ${putname};
+    mavlink_${name_lower}_t packet;
+${{scalar_fields:    packet.${name} = ${putname};
 }}
-${{array_fields:	mav_array_memcpy(packet.${name}, ${name}, sizeof(${type})*${array_length});
+${{array_fields:    mav_array_memcpy(packet.${name}, ${name}, sizeof(${type})*${array_length});
 }}
         memcpy(_MAV_PAYLOAD_NON_CONST(msg), &packet, MAVLINK_MSG_ID_${name}_LEN);
 #endif
 
-	msg->msgid = MAVLINK_MSG_ID_${name};
-#if MAVLINK_CRC_EXTRA
-    return mavlink_finalize_message_chan(msg, system_id, component_id, chan, MAVLINK_MSG_ID_${name}_LEN, MAVLINK_MSG_ID_${name}_CRC);
-#else
-    return mavlink_finalize_message_chan(msg, system_id, component_id, chan, MAVLINK_MSG_ID_${name}_LEN);
-#endif
+    msg->msgid = MAVLINK_MSG_ID_${name};
+    return mavlink_finalize_message_chan(msg, system_id, component_id, chan, MAVLINK_MSG_ID_${name}_MIN_LEN, MAVLINK_MSG_ID_${name}_LEN, MAVLINK_MSG_ID_${name}_CRC);
 }
 
 /**
@@ -258,7 +285,7 @@ ${{array_fields:	mav_array_memcpy(packet.${name}, ${name}, sizeof(${type})*${arr
  */
 static inline uint16_t mavlink_msg_${name_lower}_encode(uint8_t system_id, uint8_t component_id, mavlink_message_t* msg, const mavlink_${name_lower}_t* ${name_lower})
 {
-	return mavlink_msg_${name_lower}_pack(system_id, component_id, msg,${{arg_fields: ${name_lower}->${name},}});
+    return mavlink_msg_${name_lower}_pack(system_id, component_id, msg,${{arg_fields: ${name_lower}->${name},}});
 }
 
 /**
@@ -272,14 +299,14 @@ static inline uint16_t mavlink_msg_${name_lower}_encode(uint8_t system_id, uint8
  */
 static inline uint16_t mavlink_msg_${name_lower}_encode_chan(uint8_t system_id, uint8_t component_id, uint8_t chan, mavlink_message_t* msg, const mavlink_${name_lower}_t* ${name_lower})
 {
-	return mavlink_msg_${name_lower}_pack_chan(system_id, component_id, chan, msg,${{arg_fields: ${name_lower}->${name},}});
+    return mavlink_msg_${name_lower}_pack_chan(system_id, component_id, chan, msg,${{arg_fields: ${name_lower}->${name},}});
 }
 
 /**
  * @brief Send a ${name_lower} message
  * @param chan MAVLink channel to send the message
  *
-${{arg_fields: * @param ${name} ${description}
+${{arg_fields: * @param ${name} ${units} ${description}
 }}
  */
 #ifdef MAVLINK_USE_CONVENIENCE_FUNCTIONS
@@ -287,33 +314,39 @@ ${{arg_fields: * @param ${name} ${description}
 static inline void mavlink_msg_${name_lower}_send(mavlink_channel_t chan,${{arg_fields: ${array_const}${type} ${array_prefix}${name},}})
 {
 #if MAVLINK_NEED_BYTE_SWAP || !MAVLINK_ALIGNED_FIELDS
-	char buf[MAVLINK_MSG_ID_${name}_LEN];
-${{scalar_fields:	_mav_put_${type}(buf, ${wire_offset}, ${putname});
+    char buf[MAVLINK_MSG_ID_${name}_LEN];
+${{scalar_fields:    _mav_put_${type}(buf, ${wire_offset}, ${putname});
 }}
-${{array_fields:	_mav_put_${type}_array(buf, ${wire_offset}, ${name}, ${array_length});
+${{array_fields:    _mav_put_${type}_array(buf, ${wire_offset}, ${name}, ${array_length});
 }}
-#if MAVLINK_CRC_EXTRA
-    _mav_finalize_message_chan_send(chan, MAVLINK_MSG_ID_${name}, buf, MAVLINK_MSG_ID_${name}_LEN, MAVLINK_MSG_ID_${name}_CRC);
+    _mav_finalize_message_chan_send(chan, MAVLINK_MSG_ID_${name}, buf, MAVLINK_MSG_ID_${name}_MIN_LEN, MAVLINK_MSG_ID_${name}_LEN, MAVLINK_MSG_ID_${name}_CRC);
 #else
-    _mav_finalize_message_chan_send(chan, MAVLINK_MSG_ID_${name}, buf, MAVLINK_MSG_ID_${name}_LEN);
+    mavlink_${name_lower}_t packet;
+${{scalar_fields:    packet.${name} = ${putname};
+}}
+${{array_fields:    mav_array_memcpy(packet.${name}, ${name}, sizeof(${type})*${array_length});
+}}
+    _mav_finalize_message_chan_send(chan, MAVLINK_MSG_ID_${name}, (const char *)&packet, MAVLINK_MSG_ID_${name}_MIN_LEN, MAVLINK_MSG_ID_${name}_LEN, MAVLINK_MSG_ID_${name}_CRC);
 #endif
+}
+
+/**
+ * @brief Send a ${name_lower} message
+ * @param chan MAVLink channel to send the message
+ * @param struct The MAVLink struct to serialize
+ */
+static inline void mavlink_msg_${name_lower}_send_struct(mavlink_channel_t chan, const mavlink_${name_lower}_t* ${name_lower})
+{
+#if MAVLINK_NEED_BYTE_SWAP || !MAVLINK_ALIGNED_FIELDS
+    mavlink_msg_${name_lower}_send(chan,${{arg_fields: ${name_lower}->${name},}});
 #else
-	mavlink_${name_lower}_t packet;
-${{scalar_fields:	packet.${name} = ${putname};
-}}
-${{array_fields:	mav_array_memcpy(packet.${name}, ${name}, sizeof(${type})*${array_length});
-}}
-#if MAVLINK_CRC_EXTRA
-    _mav_finalize_message_chan_send(chan, MAVLINK_MSG_ID_${name}, (const char *)&packet, MAVLINK_MSG_ID_${name}_LEN, MAVLINK_MSG_ID_${name}_CRC);
-#else
-    _mav_finalize_message_chan_send(chan, MAVLINK_MSG_ID_${name}, (const char *)&packet, MAVLINK_MSG_ID_${name}_LEN);
-#endif
+    _mav_finalize_message_chan_send(chan, MAVLINK_MSG_ID_${name}, (const char *)${name_lower}, MAVLINK_MSG_ID_${name}_MIN_LEN, MAVLINK_MSG_ID_${name}_LEN, MAVLINK_MSG_ID_${name}_CRC);
 #endif
 }
 
 #if MAVLINK_MSG_ID_${name}_LEN <= MAVLINK_MAX_PAYLOAD_LEN
 /*
-  This varient of _send() can be used to save stack space by re-using
+  This variant of _send() can be used to save stack space by re-using
   memory from the receive buffer.  The caller provides a
   mavlink_message_t which is the size of a full mavlink message. This
   is usually the receive buffer for the channel, and allows a reply to an
@@ -322,27 +355,19 @@ ${{array_fields:	mav_array_memcpy(packet.${name}, ${name}, sizeof(${type})*${arr
 static inline void mavlink_msg_${name_lower}_send_buf(mavlink_message_t *msgbuf, mavlink_channel_t chan, ${{arg_fields: ${array_const}${type} ${array_prefix}${name},}})
 {
 #if MAVLINK_NEED_BYTE_SWAP || !MAVLINK_ALIGNED_FIELDS
-	char *buf = (char *)msgbuf;
-${{scalar_fields:	_mav_put_${type}(buf, ${wire_offset}, ${putname});
+    char *buf = (char *)msgbuf;
+${{scalar_fields:    _mav_put_${type}(buf, ${wire_offset}, ${putname});
 }}
-${{array_fields:	_mav_put_${type}_array(buf, ${wire_offset}, ${name}, ${array_length});
+${{array_fields:    _mav_put_${type}_array(buf, ${wire_offset}, ${name}, ${array_length});
 }}
-#if MAVLINK_CRC_EXTRA
-    _mav_finalize_message_chan_send(chan, MAVLINK_MSG_ID_${name}, buf, MAVLINK_MSG_ID_${name}_LEN, MAVLINK_MSG_ID_${name}_CRC);
+    _mav_finalize_message_chan_send(chan, MAVLINK_MSG_ID_${name}, buf, MAVLINK_MSG_ID_${name}_MIN_LEN, MAVLINK_MSG_ID_${name}_LEN, MAVLINK_MSG_ID_${name}_CRC);
 #else
-    _mav_finalize_message_chan_send(chan, MAVLINK_MSG_ID_${name}, buf, MAVLINK_MSG_ID_${name}_LEN);
-#endif
-#else
-	mavlink_${name_lower}_t *packet = (mavlink_${name_lower}_t *)msgbuf;
-${{scalar_fields:	packet->${name} = ${putname};
+    mavlink_${name_lower}_t *packet = (mavlink_${name_lower}_t *)msgbuf;
+${{scalar_fields:    packet->${name} = ${putname};
 }}
-${{array_fields:	mav_array_memcpy(packet->${name}, ${name}, sizeof(${type})*${array_length});
+${{array_fields:    mav_array_memcpy(packet->${name}, ${name}, sizeof(${type})*${array_length});
 }}
-#if MAVLINK_CRC_EXTRA
-    _mav_finalize_message_chan_send(chan, MAVLINK_MSG_ID_${name}, (const char *)packet, MAVLINK_MSG_ID_${name}_LEN, MAVLINK_MSG_ID_${name}_CRC);
-#else
-    _mav_finalize_message_chan_send(chan, MAVLINK_MSG_ID_${name}, (const char *)packet, MAVLINK_MSG_ID_${name}_LEN);
-#endif
+    _mav_finalize_message_chan_send(chan, MAVLINK_MSG_ID_${name}, (const char *)packet, MAVLINK_MSG_ID_${name}_MIN_LEN, MAVLINK_MSG_ID_${name}_LEN, MAVLINK_MSG_ID_${name}_CRC);
 #endif
 }
 #endif
@@ -355,11 +380,11 @@ ${{fields:
 /**
  * @brief Get field ${name} from ${name_lower} message
  *
- * @return ${description}
+ * @return ${units} ${description}
  */
 static inline ${return_type} mavlink_msg_${name_lower}_get_${name}(const mavlink_message_t* msg${get_arg})
 {
-	return _MAV_RETURN_${type}${array_tag}(msg, ${array_return_arg} ${wire_offset});
+    return _MAV_RETURN_${type}${array_tag}(msg, ${array_return_arg} ${wire_offset});
 }
 }}
 
@@ -371,11 +396,13 @@ static inline ${return_type} mavlink_msg_${name_lower}_get_${name}(const mavlink
  */
 static inline void mavlink_msg_${name_lower}_decode(const mavlink_message_t* msg, mavlink_${name_lower}_t* ${name_lower})
 {
-#if MAVLINK_NEED_BYTE_SWAP
-${{ordered_fields:	${decode_left}mavlink_msg_${name_lower}_get_${name}(msg${decode_right});
+#if MAVLINK_NEED_BYTE_SWAP || !MAVLINK_ALIGNED_FIELDS
+${{ordered_fields:    ${decode_left}mavlink_msg_${name_lower}_get_${name}(msg${decode_right});
 }}
 #else
-	memcpy(${name_lower}, _MAV_PAYLOAD(msg), MAVLINK_MSG_ID_${name}_LEN);
+        uint8_t len = msg->len < MAVLINK_MSG_ID_${name}_LEN? msg->len : MAVLINK_MSG_ID_${name}_LEN;
+        memset(${name_lower}, 0, MAVLINK_MSG_ID_${name}_LEN);
+    memcpy(${name_lower}, _MAV_PAYLOAD(msg), len);
 #endif
 }
 ''', m)
@@ -387,9 +414,10 @@ def generate_testsuite_h(directory, xml):
     f = open(os.path.join(directory, "testsuite.h"), mode='w')
     t.write(f, '''
 /** @file
- *	@brief MAVLink comm protocol testsuite generated from ${basename}.xml
- *	@see http://qgroundcontrol.org/mavlink/
+ *    @brief MAVLink comm protocol testsuite generated from ${basename}.xml
+ *    @see https://mavlink.io/en/
  */
+#pragma once
 #ifndef ${basename_upper}_TESTSUITE_H
 #define ${basename_upper}_TESTSUITE_H
 
@@ -405,9 +433,9 @@ static void mavlink_test_${basename}(uint8_t, uint8_t, mavlink_message_t *last_m
 
 static void mavlink_test_all(uint8_t system_id, uint8_t component_id, mavlink_message_t *last_msg)
 {
-${{include_list:	mavlink_test_${base}(system_id, component_id, last_msg);
+${{include_list:    mavlink_test_${base}(system_id, component_id, last_msg);
 }}
-	mavlink_test_${basename}(system_id, component_id, last_msg);
+    mavlink_test_${basename}(system_id, component_id, last_msg);
 }
 #endif
 
@@ -417,52 +445,68 @@ ${{include_list:#include "../${base}/testsuite.h"
 ${{message:
 static void mavlink_test_${name_lower}(uint8_t system_id, uint8_t component_id, mavlink_message_t *last_msg)
 {
-	mavlink_message_t msg;
+#ifdef MAVLINK_STATUS_FLAG_OUT_MAVLINK1
+    mavlink_status_t *status = mavlink_get_channel_status(MAVLINK_COMM_0);
+        if ((status->flags & MAVLINK_STATUS_FLAG_OUT_MAVLINK1) && MAVLINK_MSG_ID_${name} >= 256) {
+            return;
+        }
+#endif
+    mavlink_message_t msg;
         uint8_t buffer[MAVLINK_MAX_PACKET_LEN];
         uint16_t i;
-	mavlink_${name_lower}_t packet_in = {
-		${{ordered_fields:${c_test_value},}}
+    mavlink_${name_lower}_t packet_in = {
+        ${{ordered_fields:${c_test_value},}}
     };
-	mavlink_${name_lower}_t packet1, packet2;
+    mavlink_${name_lower}_t packet1, packet2;
         memset(&packet1, 0, sizeof(packet1));
-        ${{scalar_fields:	packet1.${name} = packet_in.${name};
+        ${{scalar_fields:packet1.${name} = packet_in.${name};
         }}
-        ${{array_fields:	mav_array_memcpy(packet1.${name}, packet_in.${name}, sizeof(${type})*${array_length});
+        ${{array_fields:mav_array_memcpy(packet1.${name}, packet_in.${name}, sizeof(${type})*${array_length});
         }}
-
+#ifdef MAVLINK_STATUS_FLAG_OUT_MAVLINK1
+        if (status->flags & MAVLINK_STATUS_FLAG_OUT_MAVLINK1) {
+           // cope with extensions
+           memset(MAVLINK_MSG_ID_${name}_MIN_LEN + (char *)&packet1, 0, sizeof(packet1)-MAVLINK_MSG_ID_${name}_MIN_LEN);
+        }
+#endif
         memset(&packet2, 0, sizeof(packet2));
-	mavlink_msg_${name_lower}_encode(system_id, component_id, &msg, &packet1);
-	mavlink_msg_${name_lower}_decode(&msg, &packet2);
+    mavlink_msg_${name_lower}_encode(system_id, component_id, &msg, &packet1);
+    mavlink_msg_${name_lower}_decode(&msg, &packet2);
         MAVLINK_ASSERT(memcmp(&packet1, &packet2, sizeof(packet1)) == 0);
 
         memset(&packet2, 0, sizeof(packet2));
-	mavlink_msg_${name_lower}_pack(system_id, component_id, &msg ${{arg_fields:, packet1.${name} }});
-	mavlink_msg_${name_lower}_decode(&msg, &packet2);
+    mavlink_msg_${name_lower}_pack(system_id, component_id, &msg ${{arg_fields:, packet1.${name} }});
+    mavlink_msg_${name_lower}_decode(&msg, &packet2);
         MAVLINK_ASSERT(memcmp(&packet1, &packet2, sizeof(packet1)) == 0);
 
         memset(&packet2, 0, sizeof(packet2));
-	mavlink_msg_${name_lower}_pack_chan(system_id, component_id, MAVLINK_COMM_0, &msg ${{arg_fields:, packet1.${name} }});
-	mavlink_msg_${name_lower}_decode(&msg, &packet2);
+    mavlink_msg_${name_lower}_pack_chan(system_id, component_id, MAVLINK_COMM_0, &msg ${{arg_fields:, packet1.${name} }});
+    mavlink_msg_${name_lower}_decode(&msg, &packet2);
         MAVLINK_ASSERT(memcmp(&packet1, &packet2, sizeof(packet1)) == 0);
 
         memset(&packet2, 0, sizeof(packet2));
         mavlink_msg_to_send_buffer(buffer, &msg);
         for (i=0; i<mavlink_msg_get_send_buffer_length(&msg); i++) {
-        	comm_send_ch(MAVLINK_COMM_0, buffer[i]);
+            comm_send_ch(MAVLINK_COMM_0, buffer[i]);
         }
-	mavlink_msg_${name_lower}_decode(last_msg, &packet2);
+    mavlink_msg_${name_lower}_decode(last_msg, &packet2);
         MAVLINK_ASSERT(memcmp(&packet1, &packet2, sizeof(packet1)) == 0);
         
         memset(&packet2, 0, sizeof(packet2));
-	mavlink_msg_${name_lower}_send(MAVLINK_COMM_1 ${{arg_fields:, packet1.${name} }});
-	mavlink_msg_${name_lower}_decode(last_msg, &packet2);
+    mavlink_msg_${name_lower}_send(MAVLINK_COMM_1 ${{arg_fields:, packet1.${name} }});
+    mavlink_msg_${name_lower}_decode(last_msg, &packet2);
         MAVLINK_ASSERT(memcmp(&packet1, &packet2, sizeof(packet1)) == 0);
+
+#ifdef MAVLINK_HAVE_GET_MESSAGE_INFO
+    MAVLINK_ASSERT(mavlink_get_message_info_by_name("${name}") != NULL);
+    MAVLINK_ASSERT(mavlink_get_message_info_by_id(MAVLINK_MSG_ID_${name}) != NULL);
+#endif
 }
 }}
 
 static void mavlink_test_${basename}(uint8_t system_id, uint8_t component_id, mavlink_message_t *last_msg)
 {
-${{message:	mavlink_test_${name_lower}(system_id, component_id, last_msg);
+${{message:    mavlink_test_${name_lower}(system_id, component_id, last_msg);
 }}
 }
 
@@ -476,18 +520,22 @@ ${{message:	mavlink_test_${name_lower}(system_id, component_id, last_msg);
 
 def copy_fixed_headers(directory, xml):
     '''copy the fixed protocol headers to the target directory'''
-    import shutil
-    hlist = [ 'protocol.h', 'mavlink_helpers.h', 'mavlink_types.h', 'checksum.h', 'mavlink_conversions.h' ]
+    import shutil, filecmp
+    hlist = {
+        "0.9": [ 'protocol.h', 'mavlink_helpers.h', 'mavlink_types.h', 'checksum.h' ],
+        "1.0": [ 'protocol.h', 'mavlink_helpers.h', 'mavlink_types.h', 'checksum.h', 'mavlink_conversions.h' ],
+        "2.0": [ 'protocol.h', 'mavlink_helpers.h', 'mavlink_types.h', 'checksum.h', 'mavlink_conversions.h',
+                 'mavlink_get_info.h', 'mavlink_sha256.h' ]
+        }
     basepath = os.path.dirname(os.path.realpath(__file__))
     srcpath = os.path.join(basepath, 'C/include_v%s' % xml.wire_protocol_version)
-    print("Copying fixed headers")
-    for h in hlist:
-        if (not ((h == 'mavlink_conversions.h') and xml.wire_protocol_version == '0.9')):
-           src = os.path.realpath(os.path.join(srcpath, h))
-           dest = os.path.realpath(os.path.join(directory, h))
-           if src == dest:
-               continue
-           shutil.copy(src, dest)
+    print("Copying fixed headers for protocol %s to %s" % (xml.wire_protocol_version, directory))
+    for h in hlist[xml.wire_protocol_version]:
+        src = os.path.realpath(os.path.join(srcpath, h))
+        dest = os.path.realpath(os.path.join(directory, h))
+        if src == dest or (os.path.exists(dest) and filecmp.cmp(src, dest)):
+            continue
+        shutil.copy(src, dest)
 
 class mav_include(object):
     def __init__(self, base):
@@ -511,6 +559,11 @@ def generate_one(basename, xml):
     else:
         xml.crc_extra_define = "0"
 
+    if xml.command_24bit:
+        xml.command_24bit_define = "1"
+    else:
+        xml.command_24bit_define = "0"
+
     if xml.sort_fields:
         xml.aligned_fields_define = "1"
     else:
@@ -519,32 +572,60 @@ def generate_one(basename, xml):
     # work out the included headers
     xml.include_list = []
     for i in xml.include:
-        base = i[:-4]
+        base = os.path.basename(i)[:-4]
         xml.include_list.append(mav_include(base))
 
     # form message lengths array
     xml.message_lengths_array = ''
-    for mlen in xml.message_lengths:
-        xml.message_lengths_array += '%u, ' % mlen
-    xml.message_lengths_array = xml.message_lengths_array[:-2]
+    if not xml.command_24bit:
+        for msgid in range(256):
+            mlen = xml.message_min_lengths.get(msgid, 0)
+            xml.message_lengths_array += '%u, ' % mlen
+        xml.message_lengths_array = xml.message_lengths_array[:-2]
 
     # and message CRCs array
     xml.message_crcs_array = ''
-    for crc in xml.message_crcs:
-        xml.message_crcs_array += '%u, ' % crc
+    if xml.command_24bit:
+        # we sort with primary key msgid
+        for msgid in sorted(xml.message_crcs.keys()):
+            xml.message_crcs_array += '{%u, %u, %u, %u, %u, %u, %u}, ' % (msgid,
+                                                                      xml.message_crcs[msgid],
+                                                                      xml.message_min_lengths[msgid],
+                                                                      xml.message_lengths[msgid],
+                                                                      xml.message_flags[msgid],
+                                                                      xml.message_target_system_ofs[msgid],
+                                                                      xml.message_target_component_ofs[msgid])
+    else:
+        for msgid in range(256):
+            crc = xml.message_crcs.get(msgid, 0)
+            xml.message_crcs_array += '%u, ' % crc
     xml.message_crcs_array = xml.message_crcs_array[:-2]
 
     # form message info array
     xml.message_info_array = ''
-    for name in xml.message_names:
-        if name is not None:
+    if xml.command_24bit:
+        # we sort with primary key msgid
+        for msgid in sorted(xml.message_names.keys()):
+            name = xml.message_names[msgid]
             xml.message_info_array += 'MAVLINK_MESSAGE_INFO_%s, ' % name
-        else:
-            # Several C compilers don't accept {NULL} for
-            # multi-dimensional arrays and structs
-            # feed the compiler a "filled" empty message
-            xml.message_info_array += '{"EMPTY",0,{{"","",MAVLINK_TYPE_CHAR,0,0,0}}}, '
+    else:
+        for msgid in range(256):
+            name = xml.message_names.get(msgid, None)
+            if name is not None:
+                xml.message_info_array += 'MAVLINK_MESSAGE_INFO_%s, ' % name
+            else:
+                # Several C compilers don't accept {NULL} for
+                # multi-dimensional arrays and structs
+                # feed the compiler a "filled" empty message
+                xml.message_info_array += '{"EMPTY",0,{{"","",MAVLINK_TYPE_CHAR,0,0,0}}}, '
     xml.message_info_array = xml.message_info_array[:-2]
+
+    # form message name array
+    xml.message_name_array = ''
+    # sort by names
+    for msgid, name in sorted(iteritems(xml.message_names), key=lambda k_v: (k_v[1], k_v[0])):
+        xml.message_name_array += '{ "%s", %u }, ' % (name, msgid)
+    xml.message_name_array = xml.message_name_array[:-2]
 
     # add some extra field attributes for convenience with arrays
     for m in xml.message:
@@ -595,6 +676,12 @@ def generate_one(basename, xml):
                     f.c_test_value = "%sLL" % f.test_value                    
                 else:
                     f.c_test_value = f.test_value
+        if m.needs_pack:
+            m.MAVPACKED_START = "MAVPACKED("
+            m.MAVPACKED_END = ")"
+        else:
+            m.MAVPACKED_START = ""
+            m.MAVPACKED_END = ""
 
     # cope with uint8_t_mavlink_version
     for m in xml.message:
@@ -624,6 +711,8 @@ def generate_one(basename, xml):
 def generate(basename, xml_list):
     '''generate complete MAVLink C implemenation'''
 
-    for xml in xml_list:
+    for idx in range(len(xml_list)):
+        xml = xml_list[idx]
+        xml.xml_hash = hash(xml.basename)        
         generate_one(basename, xml)
     copy_fixed_headers(basename, xml_list[0])

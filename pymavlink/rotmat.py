@@ -22,21 +22,23 @@
 
 '''rotation matrix class
 '''
+from __future__ import print_function
 
-from math import sin, cos, sqrt, asin, atan2, pi, radians, acos, degrees
+from math import sin, cos, sqrt, asin, atan2, pi, acos, radians
 
-class Vector3:
+
+class Vector3(object):
     '''a vector'''
     def __init__(self, x=None, y=None, z=None):
-        if x != None and y != None and z != None:
+        if x is not None and y is not None and z is not None:
             self.x = float(x)
             self.y = float(y)
             self.z = float(z)
-        elif x != None and len(x) == 3:
+        elif x is not None and len(x) == 3:
             self.x = float(x[0])
             self.y = float(x[1])
             self.z = float(x[2])
-        elif x != None:
+        elif x is not None:
             raise ValueError('bad initialiser')
         else:
             self.x = float(0)
@@ -94,6 +96,16 @@ class Vector3:
                        self.y / v,
                        self.z / v)
 
+    def __truediv__(self, v):
+        return Vector3(self.x / v,
+                       self.y / v,
+                       self.z / v)
+
+    def __floordiv__(self, v):
+        return Vector3(self.x // v,
+                       self.y // v,
+                       self.z // v)
+
     def __mod__(self, v):
         '''cross product'''
         return Vector3(self.y*v.z - self.z*v.y,
@@ -124,7 +136,22 @@ class Vector3:
         self.y = v.y
         self.z = v.z
 
-class Matrix3:
+    def rotate_by_id(self, rot_id):
+        '''rotate a vector using a rotation enum ID'''
+        global rotations
+        if rot_id >= len(rotations):
+            return None
+        return rotations[rot_id].r * self
+
+    def rotate_by_inverse_id(self, rot_id):
+        '''rotate a vector using a inverse rotation enum ID'''
+        global rotations
+        if rot_id >= len(rotations):
+            return None
+        return rotations[rot_id].rt * self
+
+
+class Matrix3(object):
     '''a 3x3 matrix, intended as a rotation matrix'''
     def __init__(self, a=None, b=None, c=None):
         if a is not None and b is not None and c is not None:
@@ -217,6 +244,28 @@ class Matrix3:
         self.c.x = -s3*c2
         self.c.y = s2
 
+    def determinant(self):
+        '''return determinant'''
+        ret =  self.a.x * (self.b.y * self.c.z - self.b.z * self.c.y)
+        ret += self.a.y * (self.b.z * self.c.x - self.b.x * self.c.z)
+        ret += self.a.z * (self.b.x * self.c.y - self.b.y * self.c.x)
+        return ret
+
+    def invert(self):
+        '''invert 3x3 matrix, returning new matrix'''
+        d = self.determinant()
+        inv = Matrix3()
+        inv.a.x = (self.b.y * self.c.z - self.c.y * self.b.z) / d
+        inv.a.y = (self.a.z * self.c.y - self.a.y * self.c.z) / d
+        inv.a.z = (self.a.y * self.b.z - self.a.z * self.b.y) / d
+        inv.b.x = (self.b.z * self.c.x - self.b.x * self.c.z) / d
+        inv.b.y = (self.a.x * self.c.z - self.a.z * self.c.x) / d
+        inv.b.z = (self.b.x * self.a.z - self.a.x * self.b.z) / d
+        inv.c.x = (self.b.x * self.c.y - self.c.x * self.b.y) / d
+        inv.c.y = (self.c.x * self.a.y - self.a.x * self.c.y) / d
+        inv.c.z = (self.a.x * self.b.y - self.b.x * self.a.y) / d
+        return inv
+
     def __add__(self, m):
         return Matrix3(self.a + m.a, self.b + m.b, self.c + m.c)
 
@@ -228,6 +277,12 @@ class Matrix3:
     def __rsub__(self, m):
         return Matrix3(m.a - self.a, m.b - self.b, m.c - self.c)
 
+    def __eq__(self, m):
+        return self.a == m.a and self.b == m.b and self.c == m.c
+
+    def __ne__(self, m):
+        return not self == m
+        
     def __mul__(self, other):
         if isinstance(other, Vector3):
             v = other
@@ -251,6 +306,9 @@ class Matrix3:
     def __div__(self, v):
         return Matrix3(self.a / v, self.b / v, self.c / v)
 
+    def __truediv__(self, v):
+        return Matrix3(self.a / v, self.b / v, self.c / v)
+
     def __neg__(self):
         return Matrix3(-self.a, -self.b, -self.c)
 
@@ -260,7 +318,9 @@ class Matrix3:
     copy = __copy__
 
     def rotate(self, g):
-        '''rotate the matrix by a given amount on 3 axes'''
+        '''rotate the matrix by a given amount on 3 axes,
+        where g is a vector of delta angles. Used
+        with DCM updates in mavextra.py'''
         temp_matrix = Matrix3()
         a = self.a
         b = self.b
@@ -323,9 +383,9 @@ class Matrix3:
         return self.from_axis_angle(cross, angle)
 
     def close(self, m, tol=1e-7):
-        return self.a.close(m.a) and self.b.close(m.b) and self.c.close(m.c)
+        return self.a.close(m.a, tol) and self.b.close(m.b, tol) and self.c.close(m.c, tol)
 
-class Plane:
+class Plane(object):
     '''a plane in 3 space, defined by a point and a vector normal'''
     def __init__(self, point=None, normal=None):
         if point is None:
@@ -335,7 +395,7 @@ class Plane:
         self.point = point
         self.normal = normal
 
-class Line:
+class Line(object):
     '''a line in 3 space, defined by a point and a vector'''
     def __init__(self, point=None, vector=None):
         if point is None:
@@ -356,51 +416,59 @@ class Line:
             return None
         return (self.vector * d) + self.point
 
+class Rotation(object):
+    def __init__(self, name, roll, pitch, yaw):
+        self.name = name
+        self.roll = roll
+        self.pitch = pitch
+        self.yaw = yaw
+        self.r = Matrix3()
+        self.r.from_euler(radians(self.roll), radians(self.pitch), radians(self.yaw))
+        self.rt = self.r.transposed()
 
+# the rotations used in APM
+rotations = [
+    Rotation("ROTATION_NONE",                      0,   0,   0),
+    Rotation("ROTATION_YAW_45",                    0,   0,  45),
+    Rotation("ROTATION_YAW_90",                    0,   0,  90),
+    Rotation("ROTATION_YAW_135",                   0,   0, 135),
+    Rotation("ROTATION_YAW_180",                   0,   0, 180),
+    Rotation("ROTATION_YAW_225",                   0,   0, 225),
+    Rotation("ROTATION_YAW_270",                   0,   0, 270),
+    Rotation("ROTATION_YAW_315",                   0,   0, 315),
+    Rotation("ROTATION_ROLL_180",                180,   0,   0),
+    Rotation("ROTATION_ROLL_180_YAW_45",         180,   0,  45),
+    Rotation("ROTATION_ROLL_180_YAW_90",         180,   0,  90),
+    Rotation("ROTATION_ROLL_180_YAW_135",        180,   0, 135),
+    Rotation("ROTATION_PITCH_180",                 0, 180,   0),
+    Rotation("ROTATION_ROLL_180_YAW_225",        180,   0, 225),
+    Rotation("ROTATION_ROLL_180_YAW_270",        180,   0, 270),
+    Rotation("ROTATION_ROLL_180_YAW_315",        180,   0, 315),
+    Rotation("ROTATION_ROLL_90",                  90,   0,   0),
+    Rotation("ROTATION_ROLL_90_YAW_45",           90,   0,  45),
+    Rotation("ROTATION_ROLL_90_YAW_90",           90,   0,  90),
+    Rotation("ROTATION_ROLL_90_YAW_135",          90,   0, 135),
+    Rotation("ROTATION_ROLL_270",                270,   0,   0),
+    Rotation("ROTATION_ROLL_270_YAW_45",         270,   0,  45),
+    Rotation("ROTATION_ROLL_270_YAW_90",         270,   0,  90),
+    Rotation("ROTATION_ROLL_270_YAW_135",        270,   0, 135),
+    Rotation("ROTATION_PITCH_90",                  0,  90,   0),
+    Rotation("ROTATION_PITCH_270",                 0, 270,   0),
+    Rotation("ROTATION_PITCH_180_YAW_90",          0, 180,  90),
+    Rotation("ROTATION_PITCH_180_YAW_270",         0, 180, 270),
+    Rotation("ROTATION_ROLL_90_PITCH_90",         90,  90,   0),
+    Rotation("ROTATION_ROLL_180_PITCH_90",       180,  90,   0),
+    Rotation("ROTATION_ROLL_270_PITCH_90",       270,  90,   0),
+    Rotation("ROTATION_ROLL_90_PITCH_180",        90, 180,   0),
+    Rotation("ROTATION_ROLL_270_PITCH_180",      270, 180,   0),
+    Rotation("ROTATION_ROLL_90_PITCH_270",        90, 270,   0),
+    Rotation("ROTATION_ROLL_180_PITCH_270",      180, 270,   0),
+    Rotation("ROTATION_ROLL_270_PITCH_270",      270, 270,   0),
+    Rotation("ROTATION_ROLL_90_PITCH_180_YAW_90", 90, 180,  90),
+    Rotation("ROTATION_ROLL_90_YAW_270",          90,   0, 270),
+    Rotation("ROTATION_ROLL_90_PITCH_68_YAW_293", 90,  68, 270),
+    Rotation("ROTATION_PITCH_315",                 0, 315,   0),
+    Rotation("ROTATION_ROLL_90_PITCH_315",        90, 315,   0),
+    Rotation("ROTATION_PITCH_7",                   0,   7,   0),
+    ]
 
-def test_euler():
-    '''check that from_euler() and to_euler() are consistent'''
-    m = Matrix3()
-    from math import radians, degrees
-    for r in range(-179, 179, 3):
-        for p in range(-89, 89, 3):
-            for y in range(-179, 179, 3):
-                m.from_euler(radians(r), radians(p), radians(y))
-                (r2, p2, y2) = m.to_euler()
-                v1 = Vector3(r,p,y)
-                v2 = Vector3(degrees(r2),degrees(p2),degrees(y2))
-                diff = v1 - v2
-                if diff.length() > 1.0e-12:
-                    print('EULER ERROR:', v1, v2, diff.length())
-
-
-def test_two_vectors():
-    '''test the from_two_vectors() method'''
-    import random
-    for i in range(1000):
-        v1 = Vector3(1, 0.2, -3)
-        v2 = Vector3(random.uniform(-5,5), random.uniform(-5,5), random.uniform(-5,5))
-        m = Matrix3()
-        m.from_two_vectors(v1, v2)
-        v3 = m * v1
-        diff = v3.normalized() - v2.normalized()
-        (r, p, y) = m.to_euler()
-        if diff.length() > 0.001:
-            print('err=%f' % diff.length())
-            print("r/p/y = %.1f %.1f %.1f" % (
-                degrees(r), degrees(p), degrees(y)))
-            print(v1.normalized(), v2.normalized(), v3.normalized())
-
-def test_plane():
-    '''testing line/plane intersection'''
-    print("testing plane/line maths")
-    plane = Plane(Vector3(0,0,0), Vector3(0,0,1))
-    line = Line(Vector3(0,0,100), Vector3(10, 10, -90))
-    p = line.plane_intersection(plane)
-    print(p)
-
-if __name__ == "__main__":
-    import doctest
-    doctest.testmod()
-    test_euler()
-    test_two_vectors()

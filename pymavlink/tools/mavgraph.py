@@ -3,13 +3,27 @@
 graph a MAVLink log file
 Andrew Tridgell August 2011
 '''
+from __future__ import print_function
+from builtins import input
+from builtins import range
 
-import sys, struct, time, os, datetime
-import math, re
+import datetime
 import matplotlib
+import os
+import re
+import sys
+import time
 from math import *
 
-from pymavlink.mavextra import *
+try:
+    from pymavlink.mavextra import *
+except:
+    print("WARNING: Numpy missing, mathematical notation will not be supported.")
+
+if sys.version_info[0] >= 3:
+    text_types = frozenset([str,])
+else:
+    text_types = frozenset([unicode, str])
 
 # cope with rename of raw_input in python3
 try:
@@ -18,7 +32,7 @@ except NameError:
     pass
 
 colourmap = {
-    'apm' : {
+    'ardupilot' : {
         'MANUAL'    : (1.0,   0,   0),
         'AUTO'      : (  0, 1.0,   0),
         'LOITER'    : (  0,   0, 1.0),
@@ -43,6 +57,7 @@ colourmap = {
         'UNKNOWN'    : (  1.0,   1.0, 1.0)
         }
     }
+colourmap["apm"] = colourmap["ardupilot"]
 
 edge_colour = (0.1, 0.1, 0.1)
 
@@ -91,7 +106,7 @@ def plotit(x, y, fields, colors=[]):
             color = 'red'
         (tz, tzdst) = time.tzname
         if axes[i] == 2:
-            if ax2 == None:
+            if ax2 is None:
                 ax2 = ax1.twinx()
             ax = ax2
             if not args.xaxis:
@@ -124,8 +139,31 @@ def plotit(x, y, fields, colors=[]):
                 linestyle = args.linestyle
             else:
                 linestyle = '-'
-            ax.plot_date(x[i], y[i], color=color, label=fields[i],
-                         linestyle=linestyle, marker=marker, tz=None)
+            if len(y[i]) > 0 and type(y[i][0]) in text_types:
+                # assume this is a piece of text to be rendered at a point in time
+                last_text_time = -1
+                last_text = None
+                for n in range(0, len(x[i])):
+                    if last_text is None:
+                        last_text = "[" + y[i][n] + "]"
+                        last_text_time = x[i][n]
+                    elif x[i][n] == last_text_time:
+                        last_text += "[" + y[i][n] + "]"
+                    else:
+                        ax.text(x[i][n], 10, last_text,
+                                rotation=90,
+                                alpha=0.3,
+                                verticalalignment='baseline')
+                        last_text = None
+                        last_label_time = x[i][n]
+                if last_text is not None:
+                    ax.text(x[i][n], 10, last_text,
+                            rotation=90,
+                            alpha=0.3,
+                            verticalalignment='baseline')
+            else:
+                ax.plot_date(x[i], y[i], color=color, label=fields[i],
+                             linestyle=linestyle, marker=marker, tz=None)
         empty = False
     if args.flightmode is not None:
         for i in range(len(modes)-1):
@@ -140,6 +178,7 @@ def plotit(x, y, fields, colors=[]):
     if empty:
         print("No data to graph")
         return
+    return fig
 
 
 from argparse import ArgumentParser
@@ -160,6 +199,7 @@ parser.add_argument("--flightmode", default=None,
                     help="Choose the plot background according to the active flight mode of the specified type, e.g. --flightmode=apm for ArduPilot or --flightmode=px4 for PX4 stack logs.  Cannot be specified with --xaxis.")
 parser.add_argument("--dialect", default="ardupilotmega", help="MAVLink dialect")
 parser.add_argument("--output", default=None, help="provide an output format")
+parser.add_argument("--timeshift", type=float, default=0, help="shift time on first graph in seconds")
 parser.add_argument("logs_fields", metavar="<LOG or FIELD>", nargs="+")
 args = parser.parse_args()
 
@@ -170,7 +210,7 @@ if args.flightmode is not None and args.xaxis:
     sys.exit(1)
 
 if args.flightmode is not None and args.flightmode not in colourmap:
-    print("Unknown flight controller '%s' in specification of --flightmode" % args.flightmode)
+    print("Unknown flight controller '%s' in specification of --flightmode (choose from %s)" % (args.flightmode, ",".join(colourmap.keys())))
     sys.exit(1)
 
 
@@ -237,17 +277,24 @@ def add_data(t, msg, vars, flightmode):
         y[i].append(v)
         x[i].append(xv)
 
-def process_file(filename):
+def process_file(filename, timeshift):
     '''process one file'''
     print("Processing %s" % filename)
     mlog = mavutil.mavlink_connection(filename, notimestamps=args.notimestamps, zero_time_base=args.zero_time_base, dialect=args.dialect)
     vars = {}
+    all_messages = {}
 
     while True:
         msg = mlog.recv_match(args.condition)
         if msg is None: break
-        tdays = matplotlib.dates.date2num(datetime.datetime.fromtimestamp(msg._timestamp))
-        add_data(tdays, msg, mlog.messages, mlog.flightmode)
+        try:
+            tdays = matplotlib.dates.date2num(datetime.datetime.fromtimestamp(msg._timestamp+timeshift))
+        except ValueError:
+            # this can happen if the log is corrupt
+            # ValueError: year is out of range
+            break
+        all_messages[msg.get_type()] = msg
+        add_data(tdays, msg, all_messages, mlog.flightmode)
 
 if len(filenames) == 0:
     print("No files to process")
@@ -262,9 +309,12 @@ if args.labels is not None:
 else:
     labels = None
 
+timeshift = args.timeshift
+
 for fi in range(0, len(filenames)):
     f = filenames[fi]
-    process_file(f)
+    process_file(f, timeshift)
+    timeshift = 0
     for i in range(0, len(x)):
         if first_only[i] and fi != 0:
             x[i] = []
@@ -277,7 +327,7 @@ for fi in range(0, len(filenames)):
         col = colors[:]
     else:
         col = colors[fi*len(fields):]
-    plotit(x, y, lab, colors=col)
+    fig = plotit(x, y, lab, colors=col)
     for i in range(0, len(x)):
         x[i] = []
         y[i] = []
@@ -286,5 +336,13 @@ if args.output is None:
     pylab.draw()
     input('press enter to exit....')
 else:
-    pylab.legend(loc=2,prop={'size':8})
-    pylab.savefig(args.output, bbox_inches='tight', dpi=200)
+    fname, fext = os.path.splitext(args.output)
+    if fext == '.html':
+        import mpld3
+        html = mpld3.fig_to_html(fig)
+        f_out = open(args.output, 'w')
+        f_out.write(html)
+        f_out.close()
+    else:
+        pylab.legend(loc=2,prop={'size':8})
+        pylab.savefig(args.output, bbox_inches='tight', dpi=200)

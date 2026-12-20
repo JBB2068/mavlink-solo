@@ -1,6 +1,18 @@
 '''
 module for loading/saving waypoints
+
+Copyright the ArduPilot Project
+Released under GNU LGPL version 3 or later
 '''
+from __future__ import print_function
+try:
+    from builtins import range
+except ImportError:  # Python 2 without python-future
+    range = xrange
+try:
+    from builtins import object
+except ImportError:  # Python 2 without python-future
+    pass
 
 import time, copy
 import logging
@@ -27,6 +39,10 @@ class MAVWPLoader(object):
         self.target_system = target_system
         self.target_component = target_component
         self.last_change = time.time()
+        self.colour_for_polygon = {
+            mavutil.mavlink.MAV_CMD_NAV_FENCE_POLYGON_VERTEX_EXCLUSION : (255,0,0),
+            mavutil.mavlink.MAV_CMD_NAV_FENCE_POLYGON_VERTEX_INCLUSION : (0,255,0)
+        }
 
     def count(self):
         '''return number of waypoints'''
@@ -34,7 +50,12 @@ class MAVWPLoader(object):
 
     def wp(self, i):
         '''return a waypoint'''
-        return self.wpoints[i]
+        try:
+            the_wp = self.wpoints[i]
+        except:
+            the_wp = None
+
+        return the_wp
 
     def wp_is_loiter(self, i):
         '''return true if waypoint is a loiter waypoint'''
@@ -209,7 +230,7 @@ class MAVWPLoader(object):
         mission = mission_pb2.Mission()
         text_format.Merge(file.read(), mission)
         defaults = mission_pb2.Waypoint()
-        # Set defaults (may be overriden in file).
+        # Set defaults (may be overridden in file).
         defaults.current = False
         defaults.autocontinue = True
         defaults.param1 = 0.0
@@ -310,17 +331,17 @@ class MAVWPLoader(object):
         f.close()
 
     def is_location_command(self, cmd):
-        '''see if cmd is a MAV_CMD with a latitide/longitude.
-        We check if it has Latitude and Longitude params in the right indexes'''
+        '''see if cmd is a MAV_CMD with a latitude/longitude'''
         mav_cmd = mavutil.mavlink.enums['MAV_CMD']
         if not cmd in mav_cmd:
             return False
-        if not mav_cmd[cmd].param.get(5,'').startswith('Latitude'):
-            return False
-        if not mav_cmd[cmd].param.get(6,'').startswith('Longitude'):
-            return False
-        return True
+        return getattr(mav_cmd[cmd],'has_location',True)
 
+    def is_location_wp(self, w):
+        '''see if w.command is a MAV_CMD with a latitude/longitude'''
+        if w.x == 0 and w.y == 0:
+            return False
+        return self.is_location_command(w.command)
 
     def view_indexes(self, done=None):
         '''return a list waypoint indexes in view order'''
@@ -334,22 +355,53 @@ class MAVWPLoader(object):
             if not idx in done:
                 break
             idx += 1
-            
+
+        exclusion_start = -1
+        exclusion_count = -1
+        inclusion_start = -1
+        inclusion_count = -1
         while idx < self.count():
             w = self.wp(idx)
             if idx in done:
-                if w.x != 0 or w.y != 0:
+                if self.is_location_wp(w):
                     ret.append(idx)
                 break
             done.add(idx)
             if w.command == mavutil.mavlink.MAV_CMD_DO_JUMP:
                 idx = int(w.param1)
                 w = self.wp(idx)
-                if w.x != 0 or w.y != 0:
+                if self.is_location_wp(w):
                     ret.append(idx)
                 continue
-            if (w.x != 0 or w.y != 0) and self.is_location_command(w.command):
+            # display loops for exclusion and inclusion zones
+            if w.command == mavutil.mavlink.MAV_CMD_NAV_FENCE_POLYGON_VERTEX_EXCLUSION:
+                if exclusion_start == -1:
+                    exclusion_count = int(w.param1)
+                    exclusion_start = idx
+                if idx == exclusion_start + exclusion_count - 1:
+                    ret.append(idx)
+                    ret.append(exclusion_start)
+                    return ret
+            if w.command == mavutil.mavlink.MAV_CMD_NAV_FENCE_POLYGON_VERTEX_INCLUSION:
+                if inclusion_start == -1:
+                    inclusion_count = int(w.param1)
+                    inclusion_start = idx
+                if idx == inclusion_start + inclusion_count - 1:
+                    ret.append(idx)
+                    ret.append(inclusion_start)
+                    return ret
+            if self.is_location_wp(w):
                 ret.append(idx)
+            if w.command in [ mavutil.mavlink.MAV_CMD_NAV_LAND,
+                              mavutil.mavlink.MAV_CMD_NAV_VTOL_LAND ]:
+                # stop at landing points
+                return ret
+            exc_zones = [mavutil.mavlink.MAV_CMD_NAV_FENCE_POLYGON_VERTEX_EXCLUSION,
+                         mavutil.mavlink.MAV_CMD_NAV_FENCE_POLYGON_VERTEX_INCLUSION]
+            w2 = self.wp(idx+1)
+            if w2 is not None and w.command not in exc_zones and w2.command in exc_zones:
+                # don't draw a line from last WP to first exc zone
+                return ret
             idx += 1
         return ret
 
@@ -359,7 +411,10 @@ class MAVWPLoader(object):
         points = []
         for idx in indexes:
             w = self.wp(idx)
-            points.append((w.x, w.y))
+            if w.command in self.colour_for_polygon:
+                points.append((w.x, w.y, self.colour_for_polygon[w.command]))
+            else:
+                points.append((w.x, w.y))
         return points
 
     def polygon_list(self):
@@ -389,7 +444,7 @@ class MAVRallyError(Exception):
         self.message = msg
 
 class MAVRallyLoader(object):
-    '''MAVLink Rally points and Rally Land ponts loader'''
+    '''MAVLink Rally points and Rally Land points loader'''
     def __init__(self, target_system=0, target_component=0):
         self.rally_points = []
         self.target_system = target_system
@@ -423,7 +478,7 @@ class MAVRallyLoader(object):
     def create_and_append_rally_point(self, lat, lon, alt, break_alt, land_dir, flags):
         '''add a point via latitude/longitude'''
         p = mavutil.mavlink.MAVLink_rally_point_message(self.target_system, self.target_component,
-                                                        self.rally_count(), 0, lat, lon, alt, break_alt, land_dir, flags)
+                                                        self.rally_count(), 0, int(lat), int(lon), int(alt), int(break_alt), int(land_dir), flags)
         self.append_rally_point(p)
 
     def clear(self):
@@ -450,10 +505,10 @@ class MAVRallyLoader(object):
     def set_alt(self, i, alt, break_alt=None, change_time=True):
         '''set rally point altitude(s)'''
         if i < 1 or i > self.rally_count():
-            print("Inavlid rally point number %u" % i)
+            print("Invalid rally point number %u" % i)
             return
         self.rally_points[i-1].alt = int(alt)
-        if (break_alt != None):
+        if break_alt is not None:
             self.rally_points[i-1].break_alt = break_alt
         if change_time:
             self.last_change = time.time()

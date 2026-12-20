@@ -6,6 +6,11 @@ Quaternion implementation for use in pymavlink
 """
 
 from __future__ import absolute_import, division, print_function
+
+try:
+    from builtins import object
+except ImportError:  # Python 2 without python-future
+    pass
 import numpy as np
 from .rotmat import Vector3, Matrix3
 

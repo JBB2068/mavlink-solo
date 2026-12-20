@@ -5,6 +5,7 @@ parse a MAVLink protocol XML file and generate an Objective-C implementation
 Copyright John Boiles 2013
 Released under GNU GPL version 3 or later
 '''
+from __future__ import print_function
 
 import os
 from . import mavparse, mavtemplate
@@ -20,7 +21,7 @@ def generate_mavlink(directory, xml):
 //  MAVLink communications protocol built from ${basename}.xml
 //
 //  Created on ${parse_time} by mavgen_objc.py
-//  http://qgroundcontrol.org/mavlink
+//  https://mavlink.io/en/
 //
 
 #import "MVMessage.h"
@@ -83,7 +84,7 @@ ${{message_definition_files:#import "MV${name_camel_case}Messages.h"
 //  MAVLink communications protocol built from ${basename}.xml
 //
 //  Created by mavgen_objc.py
-//  http://qgroundcontrol.org/mavlink
+//  https://mavlink.io/en/
 //
 
 #import "MVMavlink.h"
@@ -121,7 +122,7 @@ def generate_base_message(directory, xml):
 //  MAVLink communications protocol built from ${basename}.xml
 //
 //  Created by mavgen_objc.py
-//  http://qgroundcontrol.org/mavlink
+//  https://mavlink.io/en/
 //
 
 #import "mavlink.h"
@@ -163,7 +164,7 @@ def generate_base_message(directory, xml):
 //  MAVLink communications protocol built from ${basename}.xml
 //
 //  Created by mavgen_objc.py
-//  http://qgroundcontrol.org/mavlink
+//  https://mavlink.io/en/
 //
 
 #import "MVMessage.h"
@@ -236,7 +237,7 @@ def generate_message_definitions_h(directory, xml):
 //  MAVLink communications protocol built from ${basename}.xml
 //
 //  Created by mavgen_objc.py
-//  http://qgroundcontrol.org/mavlink
+//  https://mavlink.io/en/
 //
 
 ${{message:#import "MVMessage${name_camel_case}.h"
@@ -253,7 +254,7 @@ def generate_message(directory, m):
 //  MAVLink communications protocol built from ${basename}.xml
 //
 //  Created by mavgen_objc.py
-//  http://qgroundcontrol.org/mavlink
+//  https://mavlink.io/en/
 //
 
 #import "MVMessage.h"
@@ -281,7 +282,7 @@ ${{fields://! ${description}
 //  MAVLink communications protocol built from ${basename}.xml
 //
 //  Created by mavgen_objc.py
-//  http://qgroundcontrol.org/mavlink
+//  https://mavlink.io/en/
 //
 
 #import "MVMessage${name_camel_case}.h"
@@ -411,7 +412,7 @@ def generate_message_definitions(basename, xml):
                     f.return_method_implementation = \
 """char string[%(array_length)d];
   mavlink_msg_%(message_name_lower)s_get_%(name)s(&(self->_message), (char *)&string);
-  return [[NSString alloc] initWithBytes:string length:strlen(string) encoding:NSASCIIStringEncoding];""" % {'array_length': f.array_length, 'message_name_lower': m.name_lower, 'name': f.name}
+  return [[NSString alloc] initWithBytes:string length:%(array_length)d encoding:NSASCIIStringEncoding];""" % {'array_length': f.array_length, 'message_name_lower': m.name_lower, 'name': f.name}
 
             if not f.return_method_implementation:
                 f.return_method_implementation = \
