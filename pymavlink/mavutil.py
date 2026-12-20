@@ -49,6 +49,11 @@ global_link_id = 0
 if not 'MAVLINK_DIALECT' in os.environ:
     os.environ['MAVLINK_DIALECT'] = 'ardupilotmega'
 
+# Open Solo: default to the MAVLink2 dialects. They read MAVLink1 frames too, so a MAVLink1
+# autopilot still works; set MAVLINK10=1 (or MAVLINK09=1) to get the old MAVLink1-only behaviour.
+if not ('MAVLINK09' in os.environ or 'MAVLINK10' in os.environ):
+    os.environ.setdefault('MAVLINK20', '1')
+
 def mavlink10():
     '''return True if using MAVLink 1.0 or later'''
     return not 'MAVLINK09' in os.environ
