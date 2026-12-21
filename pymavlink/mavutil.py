@@ -20,13 +20,8 @@ from pymavlink import mavexpression
 
 is_py3 = sys.version_info >= (3,0)
 
-# adding these extra imports allows pymavlink to be used directly with pyinstaller
-# without having complex spec files. To allow for installs that don't have ardupilotmega
-# at all we avoid throwing an exception if it isn't installed
-try:
-    from pymavlink.dialects.v10 import ardupilotmega
-except Exception:
-    pass
+# Open Solo: upstream also imports the v10 dialect here, for pyinstaller. Left out: it costs
+# every process about 6 MB, and set_dialect() below loads the dialect that is used.
 
 # maximum packet length for a single receive call - use the UDP limit
 UDP_MAX_PACKET_LEN = 65535
